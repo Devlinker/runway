@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #ffffff;
+  --ink: #151413;
+  --muted: #66625c;
+  --rule: #c8c8c8;
+  --purchase-bg: #000000;
+  --purchase-fg: #ffffff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-nav {
+  font-family: "InterNav", Helvetica, Arial, sans-serif;
+  font-weight: 600;
+}
+
+.purchase-btn {
+  background-color: var(--purchase-bg);
+  color: var(--purchase-fg);
+  outline: 1px solid #000000;
+  outline-offset: 4px;
+}
+
+.purchase-btn:focus-visible {
+  outline: 2px solid #151413;
+  outline-offset: 5px;
+}
+
+/* Custom thin scrollbar for product panel when needed */
+.panel-scroll::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.panel-scroll::-webkit-scrollbar-thumb {
+  background: #c8c8c8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+}
+
