@@ -165,7 +165,115 @@ async function loadStoreMeta() {
   };
 }
 
+const LOCAL_UPLOAD_URL_RE =
+  /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(\/api\/uploads\/[^?#]+(?:[?#].*)?)$/i;
+
+export function getRemoteBackendUrl(): string {
+  return (
+    process.env.BACKEND_URL ||
+    process.env.NEXT_PUBLIC_API_URL ||
+    ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+}
+
+export function getCatalogSource(): "mongodb" | "remote" | "none" {
+  if (process.env.MONGODB_URI?.trim()) return "mongodb";
+  if (getRemoteBackendUrl()) return "remote";
+  return "none";
+}
+
+function normalizeAssetUrl(
+  assetPath: string | undefined | null,
+  backendUrl: string
+): string {
+  if (!assetPath) return "";
+  const trimmed = assetPath.trim();
+  const localMatch = trimmed.match(LOCAL_UPLOAD_URL_RE);
+  if (localMatch?.[1]) {
+    return localMatch[1];
+  }
+  if (backendUrl && trimmed.startsWith(`${backendUrl}/api/uploads/`)) {
+    return trimmed.slice(backendUrl.length);
+  }
+  return trimmed;
+}
+
+function normalizeProductAssets(
+  product: CatalogProduct,
+  backendUrl: string
+): CatalogProduct {
+  const images = Array.isArray(product.images)
+    ? product.images.map((img) => normalizeAssetUrl(img, backendUrl)).filter(Boolean)
+    : [];
+  const thumbnail = normalizeAssetUrl(product.thumbnail, backendUrl) || images[0] || "";
+  return {
+    ...product,
+    thumbnail,
+    images,
+  };
+}
+
+async function fetchRemoteCatalog(backendUrl: string): Promise<CatalogData> {
+  const res = await fetch(`${backendUrl}/api/store/lookbook`, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) {
+    throw new Error(`Remote lookbook API returned HTTP ${res.status}`);
+  }
+  const raw = (await res.json()) as Partial<CatalogData>;
+  if (!raw || !Array.isArray(raw.looks) || !raw.products) {
+    throw new Error("Invalid lookbook payload from remote backend");
+  }
+
+  const products: Record<string, CatalogProduct> = {};
+  for (const [key, prod] of Object.entries(raw.products)) {
+    if (!prod) continue;
+    products[key] = normalizeProductAssets(prod, backendUrl);
+  }
+
+  const looks: LookStop[] = raw.looks.map((look) => ({
+    ...look,
+    figure: normalizeAssetUrl(look.figure, backendUrl),
+    products: Array.isArray(look.products)
+      ? look.products.map((p) => normalizeProductAssets(p, backendUrl))
+      : undefined,
+    pins: Array.isArray(look.pins)
+      ? look.pins.map((pin) => ({
+          ...pin,
+          imageUrl: pin.imageUrl
+            ? normalizeAssetUrl(pin.imageUrl, backendUrl)
+            : pin.imageUrl,
+        }))
+      : undefined,
+  }));
+
+  return {
+    currency: (raw.currency || "USD").toUpperCase(),
+    storeName: raw.storeName || "Runway",
+    bundleDiscountRate:
+      typeof raw.bundleDiscountRate === "number" &&
+      Number.isFinite(raw.bundleDiscountRate)
+        ? raw.bundleDiscountRate
+        : 0,
+    products,
+    looks,
+  };
+}
+
 export async function getLiveCatalogFromDb(): Promise<CatalogData> {
+  const source = getCatalogSource();
+  if (source === "remote") {
+    return fetchRemoteCatalog(getRemoteBackendUrl());
+  }
+  if (source === "none") {
+    throw new Error(
+      "Missing MONGODB_URI or NEXT_PUBLIC_API_URL environment variable"
+    );
+  }
+
   const { db, currency, storeName, categoriesById } = await loadStoreMeta();
 
   const [productDocs, lookbookDocs] = await Promise.all([
@@ -343,6 +451,37 @@ export async function getProductsFromDb(options?: {
   count: number;
   products: CatalogProduct[];
 }> {
+  const source = getCatalogSource();
+  if (source === "remote") {
+    const catalog = await fetchRemoteCatalog(getRemoteBackendUrl());
+    let list = Object.values(catalog.products);
+    if (options?.category?.trim()) {
+      const catSlug = options.category.trim().toLowerCase();
+      list = list.filter(
+        (p) => (p.categorySlug || p.category || "").toLowerCase() === catSlug
+      );
+    }
+    if (options?.search?.trim()) {
+      const q = options.search.trim().toLowerCase();
+      list = list.filter((p) =>
+        [p.name, p.vendor, p.sku, p.id, p.shortDescription]
+          .filter(Boolean)
+          .some((field) => String(field).toLowerCase().includes(q))
+      );
+    }
+    return {
+      currency: catalog.currency,
+      storeName: catalog.storeName || "Runway",
+      count: list.length,
+      products: list,
+    };
+  }
+  if (source === "none") {
+    throw new Error(
+      "Missing MONGODB_URI or NEXT_PUBLIC_API_URL environment variable"
+    );
+  }
+
   const { db, currency, storeName, categoriesById, categoriesBySlug } =
     await loadStoreMeta();
 
@@ -392,6 +531,25 @@ export async function getProductByIdOrSlugFromDb(
 } | null> {
   const cleaned = idOrSlug.trim();
   if (!cleaned) return null;
+
+  const source = getCatalogSource();
+  if (source === "remote") {
+    const catalog = await fetchRemoteCatalog(getRemoteBackendUrl());
+    const found =
+      catalog.products[cleaned] ??
+      Object.values(catalog.products).find((p) => p.mongoId === cleaned);
+    if (!found) return null;
+    return {
+      currency: catalog.currency,
+      storeName: catalog.storeName || "Runway",
+      product: found,
+    };
+  }
+  if (source === "none") {
+    throw new Error(
+      "Missing MONGODB_URI or NEXT_PUBLIC_API_URL environment variable"
+    );
+  }
 
   const { db, currency, storeName, categoriesById } = await loadStoreMeta();
   const orConditions: Filter<ProductDoc>[] = [{ slug: cleaned }];

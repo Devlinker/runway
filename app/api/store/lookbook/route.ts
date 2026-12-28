@@ -15,7 +15,7 @@ export async function GET() {
   } catch (err) {
     console.error("GET /api/store/lookbook failed:", err);
     return NextResponse.json(
-      { error: "Failed to load lookbook data from MongoDB" },
+      { error: "Failed to load lookbook data" },
       { status: 500, headers: { "Cache-Control": "no-store" } }
     );
   }
