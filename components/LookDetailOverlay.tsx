@@ -1,11 +1,22 @@
 "use client";
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { LookStop } from "@/lib/types";
-import { formatUsd, getLookPins, withBasePath } from "@/lib/catalog";
+import type { CatalogData, LookStop } from "@/lib/types";
+import {
+  formatPrice,
+  getEffectiveProductPrice,
+  getLookPins,
+  withBasePath,
+} from "@/lib/catalog";
+import {
+  getCachedCutoutMetrics,
+  sampleCutoutBaseline,
+  type CutoutMetrics,
+} from "@/lib/baseline";
 
 interface LookDetailOverlayProps {
   look: LookStop;
+  catalog: CatalogData;
   sourceRect: DOMRect | null;
   reducedMotion: boolean;
   activeProductId: string | null;
@@ -17,6 +28,7 @@ interface LookDetailOverlayProps {
 
 export function LookDetailOverlay({
   look,
+  catalog,
   sourceRect,
   reducedMotion,
   activeProductId,
@@ -37,8 +49,22 @@ export function LookDetailOverlay({
     transition: "none",
   });
 
-  const pins = getLookPins(look);
+  const pins = getLookPins(look, catalog);
   const figureSrc = withBasePath(look.figure);
+  const [figureMetrics, setFigureMetrics] = useState<CutoutMetrics>(() =>
+    getCachedCutoutMetrics(figureSrc)
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    setFigureMetrics(getCachedCutoutMetrics(figureSrc));
+    sampleCutoutBaseline(figureSrc).then((m) => {
+      if (!cancelled) setFigureMetrics(m);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [figureSrc]);
 
   const computeDeltaTransform = useCallback((): string => {
     const targetEl = figureBoxRef.current;
@@ -154,6 +180,11 @@ export function LookDetailOverlay({
           <h2 className="mt-1 text-[22px] min-[750px]:text-[28px] font-normal leading-tight tracking-[-0.015em] text-[#151413]">
             {look.label}
           </h2>
+          {look.description && (
+            <p className="mt-1 text-[12px] text-[#66625C] max-w-[300px]">
+              {look.description}
+            </p>
+          )}
         </div>
 
         <button
@@ -185,8 +216,9 @@ export function LookDetailOverlay({
       >
         <div
           ref={figureBoxRef}
-          className="relative h-full max-h-[820px] aspect-[9/16] max-w-full origin-bottom-left will-change-transform"
+          className="relative h-full max-h-[820px] max-w-full origin-bottom-left will-change-transform"
           style={{
+            aspectRatio: `${Math.max(0.25, Math.min(1.5, figureMetrics.aspectRatio)).toFixed(4)}`,
             transformOrigin: "bottom left",
             transform: transformStyle.transform,
             transition: transformStyle.transition,
@@ -195,21 +227,28 @@ export function LookDetailOverlay({
           <img
             src={figureSrc}
             alt={`Look ${look.stop}: ${look.label}`}
-            width={864}
-            height={1536}
             draggable={false}
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              sampleCutoutBaseline(figureSrc, img).then((m) => setFigureMetrics(m));
+            }}
             className="w-full h-full object-contain select-none pointer-events-none"
+            style={{
+              mixBlendMode: figureMetrics.isOpaqueBg ? "multiply" : undefined,
+            }}
           />
 
-          {/* Three numbered interactive pins over the 9:16 rectangle */}
+          {/* Interactive pins over the 9:16 rectangle */}
           {pins.map((pin) => {
             const isSelected = activeProductId === pin.product.id;
             const showTooltip = hoveredPin === pin.index || isSelected;
             const tooltipOnLeft = pin.xPercent > 46;
+            const effectivePrice = getEffectiveProductPrice(pin.product);
+            const hasSale = effectivePrice < pin.product.price;
 
             return (
               <div
-                key={pin.index}
+                key={`${pin.index}-${pin.product.id}`}
                 className={`absolute -translate-x-1/2 -translate-y-1/2 transition-opacity duration-300 ${
                   chromeVisible ? "opacity-100" : "opacity-0 pointer-events-none"
                 }`}
@@ -229,7 +268,7 @@ export function LookDetailOverlay({
                   onMouseLeave={() => setHoveredPin((curr) => (curr === pin.index ? null : curr))}
                   onFocus={() => setHoveredPin(pin.index)}
                   onBlur={() => setHoveredPin((curr) => (curr === pin.index ? null : curr))}
-                  aria-label={`Pin ${pin.index}: ${pin.product.name} (${formatUsd(pin.product.price)})`}
+                  aria-label={`Pin ${pin.index}: ${pin.product.name} (${formatPrice(effectivePrice, catalog.currency)})`}
                   aria-pressed={isSelected}
                   className={`w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-nav tabular-nums transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#151413] cursor-pointer ${
                     isSelected
@@ -251,7 +290,13 @@ export function LookDetailOverlay({
                       {pin.product.vendor}
                     </div>
                     <div className="font-normal">
-                      {pin.product.name} · {formatUsd(pin.product.price)}
+                      {pin.product.name} ·{" "}
+                      {hasSale && (
+                        <span className="line-through text-white/60 mr-1">
+                          {formatPrice(pin.product.price, catalog.currency)}
+                        </span>
+                      )}
+                      {formatPrice(effectivePrice, catalog.currency)}
                     </div>
                   </div>
                 )}

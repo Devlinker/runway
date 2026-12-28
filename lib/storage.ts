@@ -56,8 +56,10 @@ export function upsertBagRows(existing: BagRow[], additions: Omit<BagRow, "key">
         productId: add.productId,
         size: add.size,
         unitPrice: add.unitPrice,
+        originalUnitPrice: add.originalUnitPrice,
         quantity: Math.max(1, Math.min(MAX_BAG_ROW_QUANTITY, add.quantity)),
         isBundleItem: add.isBundleItem,
+        bundleDiscountPercentage: add.bundleDiscountPercentage,
       });
     }
   }

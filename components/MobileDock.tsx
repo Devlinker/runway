@@ -1,16 +1,19 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
-import type { CatalogProduct, LookStop } from "@/lib/types";
+import type { CatalogData, CatalogProduct, LookStop } from "@/lib/types";
 import {
-  formatUsd,
+  formatPrice,
   getBundlePricing,
+  getEffectiveProductPrice,
   getLookProducts,
+  isProductOutOfStock,
   withBasePath,
 } from "@/lib/catalog";
 
 interface MobileDockProps {
   look: LookStop;
+  catalog: CatalogData;
   selectedSizes: Record<string, string>;
   highlightedProductId: string | null;
   isFavorite: boolean;
@@ -22,6 +25,7 @@ interface MobileDockProps {
 
 export function MobileDock({
   look,
+  catalog,
   selectedSizes,
   highlightedProductId,
   isFavorite,
@@ -30,8 +34,12 @@ export function MobileDock({
   onAddFullLook,
   onToggleFavorite,
 }: MobileDockProps) {
-  const products = getLookProducts(look);
-  const { originalTotal, discountedTotal } = getBundlePricing(look);
+  const products = getLookProducts(look, catalog);
+  const purchasableCount = products.filter((p) => !isProductOutOfStock(p)).length;
+  const { originalTotal, discountedTotal, discountPercentage } =
+    getBundlePricing(look, catalog);
+  const pieceLabel = `${products.length} ${products.length === 1 ? "piece" : "pieces"}`;
+  const hasDiscount = discountPercentage > 0 && discountedTotal < originalTotal;
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   useEffect(() => {
@@ -52,7 +60,7 @@ export function MobileDock({
           <h2 className="text-[16px] font-normal tracking-[-0.01em] text-[#151413] truncate">
             {look.label}
           </h2>
-          <span className="text-[12px] text-[#66625C] shrink-0">3 pieces</span>
+          <span className="text-[12px] text-[#66625C] shrink-0">{pieceLabel}</span>
         </div>
 
         <button
@@ -90,6 +98,10 @@ export function MobileDock({
           const pieceNum = idx + 1;
           const chosenSize = selectedSizes[product.id];
           const isHighlighted = highlightedProductId === product.id;
+          const outOfStock = isProductOutOfStock(product);
+          const effectivePrice = getEffectiveProductPrice(product);
+          const onSale = effectivePrice < product.price;
+          const hasLink = Boolean(product.url && product.url !== "#");
 
           return (
             <div
@@ -103,14 +115,14 @@ export function MobileDock({
                   : "border-[#C8C8C8] bg-white"
               }`}
             >
-              <div className="relative w-[62px] h-[78px] shrink-0 bg-[#F5F5F5] overflow-hidden">
-                <img
-                  src={withBasePath(product.thumbnail)}
-                  alt={product.name}
-                  width={62}
-                  height={78}
-                  className="w-full h-full object-cover"
-                />
+              <div className="relative w-[62px] h-[78px] shrink-0 bg-[#F3F3F3] overflow-hidden flex items-center justify-center">
+                {product.thumbnail ? (
+                  <img
+                    src={withBasePath(product.thumbnail)}
+                    alt={product.name}
+                    className="w-full h-full object-contain p-1"
+                  />
+                ) : null}
                 <span
                   aria-hidden="true"
                   className="absolute top-1 left-1 w-4 h-4 rounded-full bg-white border border-[#151413] text-[#151413] text-[9px] font-nav flex items-center justify-center tabular-nums"
@@ -123,23 +135,40 @@ export function MobileDock({
                 <div className="text-[9px] tracking-[0.08em] uppercase text-[#66625C] truncate">
                   {product.vendor}
                 </div>
-                <a
-                  href={product.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mt-0.5 block text-[12px] leading-[1.25] text-[#151413] truncate hover:underline"
-                >
-                  {product.name}
-                </a>
+                {hasLink ? (
+                  <a
+                    href={product.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-0.5 block text-[12px] leading-[1.25] text-[#151413] truncate hover:underline"
+                  >
+                    {product.name}
+                  </a>
+                ) : (
+                  <div className="mt-0.5 text-[12px] leading-[1.25] text-[#151413] truncate">
+                    {product.name}
+                  </div>
+                )}
                 <div className="mt-1 flex items-center justify-between gap-1.5">
-                  <span className="text-[12px] text-[#151413] tabular-nums">
-                    {formatUsd(product.price)}
-                  </span>
-                  {chosenSize && (
-                    <span className="text-[10px] px-1.5 py-0.5 border border-[#C8C8C8] text-[#151413]">
+                  <div className="flex items-baseline gap-1 tabular-nums truncate">
+                    <span className="text-[12px] text-[#151413]">
+                      {formatPrice(effectivePrice, catalog.currency)}
+                    </span>
+                    {onSale && (
+                      <span className="text-[10px] text-[#66625C] line-through">
+                        {formatPrice(product.price, catalog.currency)}
+                      </span>
+                    )}
+                  </div>
+                  {outOfStock ? (
+                    <span className="text-[9px] px-1 py-0.5 border border-[#C8C8C8] text-[#66625C] uppercase shrink-0">
+                      Sold out
+                    </span>
+                  ) : chosenSize ? (
+                    <span className="text-[10px] px-1.5 py-0.5 border border-[#C8C8C8] text-[#151413] shrink-0">
                       {chosenSize}
                     </span>
-                  )}
+                  ) : null}
                 </div>
               </div>
 
@@ -170,16 +199,33 @@ export function MobileDock({
 
       {/* Mobile purchase button showing discounted price */}
       <div className="mt-3 flex items-center justify-between text-[11px] text-[#66625C] mb-2">
-        <span>Bundle all 3 and save 10%</span>
-        <span className="line-through tabular-nums">{formatUsd(originalTotal)}</span>
+        <span>
+          {hasDiscount && products.length > 1
+            ? `Bundle all ${products.length} and save ${discountPercentage}%`
+            : `Shop all ${pieceLabel} together`}
+        </span>
+        {hasDiscount && (
+          <span className="line-through tabular-nums">
+            {formatPrice(originalTotal, catalog.currency)}
+          </span>
+        )}
       </div>
 
       <button
         type="button"
+        disabled={purchasableCount === 0}
         onClick={onAddFullLook}
-        className="purchase-btn w-full h-[44px] px-4 flex items-center justify-between text-[13px] font-nav cursor-pointer"
+        className={`purchase-btn w-full h-[44px] px-4 flex items-center justify-between text-[13px] font-nav ${
+          purchasableCount === 0 ? "opacity-40 cursor-not-allowed" : "cursor-pointer"
+        }`}
       >
-        <span>Add all 3 · {formatUsd(discountedTotal)}</span>
+        <span>
+          {purchasableCount === 0
+            ? "Out of stock"
+            : purchasableCount > 1
+              ? `Add all ${purchasableCount} · ${formatPrice(discountedTotal, catalog.currency)}`
+              : `Add piece · ${formatPrice(discountedTotal, catalog.currency)}`}
+        </span>
         <svg
           width="17"
           height="17"
@@ -211,4 +257,3 @@ export function MobileDock({
     </section>
   );
 }
-

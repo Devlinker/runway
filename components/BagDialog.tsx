@@ -2,13 +2,15 @@
 
 import React, { useEffect, useRef } from "react";
 import type { BagRow, CatalogProduct } from "@/lib/types";
-import { formatUsd, withBasePath } from "@/lib/catalog";
+import { formatPrice, withBasePath } from "@/lib/catalog";
 import { MAX_BAG_ROW_QUANTITY } from "@/lib/storage";
 
 interface BagDialogProps {
   open: boolean;
   rows: BagRow[];
   products: Record<string, CatalogProduct>;
+  currency: string;
+  bundleDiscountRate?: number;
   onClose: () => void;
   onUpdateQuantity: (rowKey: string, delta: number) => void;
   onRemoveRow: (rowKey: string) => void;
@@ -18,6 +20,8 @@ export function BagDialog({
   open,
   rows,
   products,
+  currency,
+  bundleDiscountRate = 0,
   onClose,
   onUpdateQuantity,
   onRemoveRow,
@@ -40,8 +44,10 @@ export function BagDialog({
 
   if (!open) return null;
 
-  const totalCount = rows.reduce((sum, r) => sum + r.quantity, 0);
-  const subtotal = rows.reduce((sum, r) => sum + r.unitPrice * r.quantity, 0);
+  const visibleRows = rows.filter((row) => Boolean(products[row.productId]));
+  const totalCount = visibleRows.reduce((sum, r) => sum + r.quantity, 0);
+  const subtotal = visibleRows.reduce((sum, r) => sum + r.unitPrice * r.quantity, 0);
+  const defaultDiscountPct = Math.round(bundleDiscountRate * 100);
 
   return (
     <div
@@ -88,30 +94,37 @@ export function BagDialog({
 
         {/* Rows */}
         <div className="flex-1 overflow-y-auto panel-scroll">
-          {rows.length === 0 ? (
+          {visibleRows.length === 0 ? (
             <div className="px-6 py-16 text-center">
               <p className="text-[14px] text-[#151413]">Your styling bag is empty.</p>
               <p className="mt-2 text-[12px] text-[#66625C]">
-                Select a size on any piece or bundle all 3 pieces from a look to save 10%.
+                {defaultDiscountPct > 0
+                  ? `Select a size on any piece or bundle a complete look to save ${defaultDiscountPct}%.`
+                  : "Select a size on any piece or add a complete look."}
               </p>
             </div>
           ) : (
             <ul className="divide-y divide-[#C8C8C8] m-0 p-0 list-none">
-              {rows.map((row) => {
+              {visibleRows.map((row) => {
                 const product = products[row.productId];
-                if (!product) return null;
                 const lineTotal = row.unitPrice * row.quantity;
+                const hasLink = Boolean(product.url && product.url !== "#");
+                const discountPct =
+                  typeof row.bundleDiscountPercentage === "number" &&
+                  row.bundleDiscountPercentage > 0
+                    ? row.bundleDiscountPercentage
+                    : defaultDiscountPct;
 
                 return (
                   <li key={row.key} className="px-6 py-5 flex gap-4">
-                    <div className="w-[72px] h-[90px] shrink-0 bg-[#F5F5F5] overflow-hidden">
-                      <img
-                        src={withBasePath(product.thumbnail)}
-                        alt={product.name}
-                        width={72}
-                        height={90}
-                        className="w-full h-full object-cover"
-                      />
+                    <div className="w-[72px] h-[90px] shrink-0 bg-[#F3F3F3] overflow-hidden flex items-center justify-center">
+                      {product.thumbnail ? (
+                        <img
+                          src={withBasePath(product.thumbnail)}
+                          alt={product.name}
+                          className="w-full h-full object-contain p-1"
+                        />
+                      ) : null}
                     </div>
 
                     <div className="flex-1 min-w-0 flex flex-col justify-between">
@@ -121,14 +134,20 @@ export function BagDialog({
                             <div className="text-[10px] tracking-[0.08em] uppercase text-[#66625C]">
                               {product.vendor}
                             </div>
-                            <a
-                              href={product.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="mt-0.5 block text-[14px] text-[#151413] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#151413]"
-                            >
-                              {product.name}
-                            </a>
+                            {hasLink ? (
+                              <a
+                                href={product.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="mt-0.5 block text-[14px] text-[#151413] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#151413]"
+                              >
+                                {product.name}
+                              </a>
+                            ) : (
+                              <div className="mt-0.5 text-[14px] text-[#151413]">
+                                {product.name}
+                              </div>
+                            )}
                           </div>
 
                           <button
@@ -145,7 +164,7 @@ export function BagDialog({
                           <span>Size {row.size}</span>
                           {row.isBundleItem && (
                             <span className="text-[10px] px-1.5 py-0.5 border border-[#C8C8C8] text-[#151413]">
-                              Bundle -10%
+                              {discountPct > 0 ? `Bundle -${discountPct}%` : "Bundle"}
                             </span>
                           )}
                         </div>
@@ -181,11 +200,11 @@ export function BagDialog({
 
                         <div className="text-right tabular-nums">
                           <div className="text-[14px] text-[#151413]">
-                            {formatUsd(lineTotal)}
+                            {formatPrice(lineTotal, currency)}
                           </div>
                           {row.quantity > 1 && (
                             <div className="text-[10px] text-[#66625C]">
-                              {formatUsd(row.unitPrice)} each
+                              {formatPrice(row.unitPrice, currency)} each
                             </div>
                           )}
                         </div>
@@ -206,7 +225,7 @@ export function BagDialog({
               className="text-[18px] text-[#151413] tabular-nums"
               data-testid="bag-subtotal"
             >
-              {formatUsd(subtotal)}
+              {formatPrice(subtotal, currency)}
             </span>
           </div>
           <p className="mt-2 text-[11px] text-[#66625C]">
@@ -217,4 +236,3 @@ export function BagDialog({
     </div>
   );
 }
-

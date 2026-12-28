@@ -4,18 +4,24 @@ import React from "react";
 
 interface HeaderProps {
   bagCount: number;
+  storeName?: string;
   onReturnEntry: () => void;
   onOpenBag: () => void;
 }
 
-export function Header({ bagCount, onReturnEntry, onOpenBag }: HeaderProps) {
+export function Header({
+  bagCount,
+  storeName = "Runway",
+  onReturnEntry,
+  onOpenBag,
+}: HeaderProps) {
   return (
     <header className="w-full h-[68px] min-[750px]:h-[88px] bg-white border-b border-[#C8C8C8] shrink-0 z-30 relative">
       <div className="w-full max-w-[1220px] h-full mx-auto px-4 min-[750px]:px-[40px] flex items-center justify-between">
       <button
         type="button"
         onClick={onReturnEntry}
-        aria-label="Runway home — return to The City Edit"
+        aria-label={`${storeName} home — return to first look`}
         className="flex items-center gap-2.5 text-[#151413] hover:opacity-75 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#151413] cursor-pointer"
       >
         <svg

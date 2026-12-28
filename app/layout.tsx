@@ -3,9 +3,9 @@ import "./globals.css";
 import { withBasePath } from "@/lib/catalog";
 
 export const metadata: Metadata = {
-  title: "Runway — Six Looks, Styled Head to Toe",
+  title: "Runway — Curated Looks, Styled Head to Toe",
   description:
-    "Interactive streetwear lookbook featuring six curated outfits with freestanding runway models and shoppable look details.",
+    "Interactive streetwear lookbook featuring live MongoDB-powered outfits, freestanding runway models, and shoppable look details.",
 };
 
 export const viewport: Viewport = {

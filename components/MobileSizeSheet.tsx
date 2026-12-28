@@ -2,10 +2,16 @@
 
 import React, { useEffect, useRef } from "react";
 import type { CatalogProduct } from "@/lib/types";
-import { formatUsd, withBasePath } from "@/lib/catalog";
+import {
+  formatPrice,
+  getEffectiveProductPrice,
+  isProductOutOfStock,
+  withBasePath,
+} from "@/lib/catalog";
 
 interface MobileSizeSheetProps {
   product: CatalogProduct | null;
+  currency: string;
   selectedSize?: string;
   bundlePromptText?: string | null;
   onClose: () => void;
@@ -15,6 +21,7 @@ interface MobileSizeSheetProps {
 
 export function MobileSizeSheet({
   product,
+  currency,
   selectedSize,
   bundlePromptText,
   onClose,
@@ -39,6 +46,10 @@ export function MobileSizeSheet({
 
   if (!product) return null;
 
+  const outOfStock = isProductOutOfStock(product);
+  const effectivePrice = getEffectiveProductPrice(product);
+  const onSale = effectivePrice < product.price;
+
   return (
     <div
       role="dialog"
@@ -54,14 +65,14 @@ export function MobileSizeSheet({
 
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-[62px] h-[78px] shrink-0 bg-[#F5F5F5] overflow-hidden">
-              <img
-                src={withBasePath(product.thumbnail)}
-                alt={product.name}
-                width={62}
-                height={78}
-                className="w-full h-full object-cover"
-              />
+            <div className="w-[62px] h-[78px] shrink-0 bg-[#F3F3F3] overflow-hidden flex items-center justify-center">
+              {product.thumbnail ? (
+                <img
+                  src={withBasePath(product.thumbnail)}
+                  alt={product.name}
+                  className="w-full h-full object-contain p-1"
+                />
+              ) : null}
             </div>
 
             <div>
@@ -71,8 +82,15 @@ export function MobileSizeSheet({
               <h3 id="mobile-sheet-title" className="mt-0.5 text-[15px] font-normal text-[#151413]">
                 {product.name}
               </h3>
-              <div className="mt-1 text-[14px] text-[#151413] tabular-nums">
-                {formatUsd(product.price)}
+              <div className="mt-1 flex items-baseline gap-2 tabular-nums">
+                <span className="text-[14px] text-[#151413]">
+                  {formatPrice(effectivePrice, currency)}
+                </span>
+                {onSale && (
+                  <span className="text-[11px] text-[#66625C] line-through">
+                    {formatPrice(product.price, currency)}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -96,46 +114,58 @@ export function MobileSizeSheet({
         </div>
 
         <p className="mt-4 text-[12px] text-[#66625C]">
-          {bundlePromptText ?? "Select your size"}
+          {outOfStock
+            ? "Currently out of stock"
+            : bundlePromptText ?? "Select your size"}
         </p>
 
-        <div className="mt-2.5 flex flex-wrap gap-2">
-          {product.sizes.map((size) => {
-            const active = selectedSize === size;
-            return (
-              <button
-                key={size}
-                type="button"
-                onClick={() => onSelectSize(product.id, size)}
-                aria-pressed={active}
-                className={`px-3.5 h-9 text-[12px] border transition-colors cursor-pointer ${
-                  active
-                    ? "border-[#151413] bg-[#151413] text-white"
-                    : "border-[#C8C8C8] bg-white text-[#151413]"
-                }`}
-              >
-                {size}
-              </button>
-            );
-          })}
-        </div>
+        {product.sizes.length === 0 ? (
+          <p className="mt-2.5 text-[12px] text-[#66625C]">No sizes available.</p>
+        ) : (
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {product.sizes.map((size) => {
+              const active = selectedSize === size;
+              return (
+                <button
+                  key={size}
+                  type="button"
+                  disabled={outOfStock}
+                  onClick={() => onSelectSize(product.id, size)}
+                  aria-pressed={active}
+                  className={`px-3.5 h-9 text-[12px] border transition-colors ${
+                    outOfStock
+                      ? "border-[#E6E5E3] bg-[#F5F5F5] text-[#66625C] cursor-not-allowed"
+                      : active
+                        ? "border-[#151413] bg-[#151413] text-white cursor-pointer"
+                        : "border-[#C8C8C8] bg-white text-[#151413] cursor-pointer"
+                  }`}
+                >
+                  {size}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {!bundlePromptText && (
           <button
             type="button"
-            disabled={!selectedSize}
+            disabled={!selectedSize || outOfStock}
             onClick={() => onAddSinglePiece(product)}
             className={`mt-5 w-full h-[44px] text-[13px] font-nav border transition-colors ${
-              selectedSize
+              selectedSize && !outOfStock
                 ? "bg-[#000000] text-white border-[#000000] cursor-pointer"
                 : "bg-white text-[#66625C] border-[#C8C8C8] cursor-not-allowed"
             }`}
           >
-            {selectedSize ? `Add piece · ${formatUsd(product.price)}` : "Choose a size"}
+            {outOfStock
+              ? "Out of stock"
+              : selectedSize
+                ? `Add piece · ${formatPrice(effectivePrice, currency)}`
+                : "Choose a size"}
           </button>
         )}
       </div>
     </div>
   );
 }
-

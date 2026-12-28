@@ -24,8 +24,9 @@ interface RunwayStageProps {
 
 const SPRING_STIFFNESS = 95;
 const SPRING_DAMPING = 19.49;
-const TOTAL_SLOTS = 12;
-const ANGLE_STEP = Math.PI / 6; // 30 degrees
+const RING_SLOTS = 12;
+const ANGLE_STEP = (2 * Math.PI) / RING_SLOTS; // 30 degrees — consistent spacing for any look count
+const REFERENCE_SUBJECT_RATIO = 0.856; // Matches original 864x1536 cutout subject height (~85.6%)
 const P_MIN = 1.65 / (1.65 + 0.62 * 2); // back of ring p at a = PI
 
 function mod(n: number, m: number): number {
@@ -118,16 +119,14 @@ export function RunwayStage({
     };
   }, [looks]);
 
-  // Reset to Look 01 (slot 0 modulo 12) smoothly when Home/Runway clicked
+  // Reset to Look 01 smoothly when Home/Runway clicked
   const prevResetRef = useRef(resetSignal);
   useEffect(() => {
-    if (resetSignal === prevResetRef.current) return;
+    if (resetSignal === prevResetRef.current || looks.length === 0) return;
     prevResetRef.current = resetSignal;
     const currentRounded = Math.round(targetRef.current);
-    const currentMod12 = mod(currentRounded, TOTAL_SLOTS);
-    // Find shortest delta to a slot where mod(slot, 6) === 0
-    const mod6 = mod(currentMod12, looks.length);
-    const delta = mod6 <= looks.length / 2 ? -mod6 : looks.length - mod6;
+    const modLen = mod(currentRounded, looks.length);
+    const delta = modLen <= looks.length / 2 ? -modLen : looks.length - modLen;
     targetRef.current = currentRounded + delta;
     if (reducedMotion) {
       posRef.current = targetRef.current;
@@ -183,6 +182,7 @@ export function RunwayStage({
   // Step by continuous slot delta
   const stepBySlots = useCallback(
     (delta: number) => {
+      if (looks.length <= 1) return;
       const nextTarget = Math.round(targetRef.current) + delta;
       targetRef.current = nextTarget;
       const nextLook = mod(nextTarget, looks.length);
@@ -209,9 +209,9 @@ export function RunwayStage({
     [looks.length, stepBySlots]
   );
 
-  // 5-second autoplay suspended while dragging, inspecting, choosing size, bag open, hidden, or reduced motion
+  // 5-second autoplay suspended while dragging, inspecting, choosing size, bag open, hidden, reduced motion, or <= 1 look
   useEffect(() => {
-    if (!autoplay || isSuspended || isDragging || reducedMotion) return;
+    if (!autoplay || isSuspended || isDragging || reducedMotion || looks.length <= 1) return;
 
     let hidden = typeof document !== "undefined" ? document.hidden : false;
     const onVis = () => {
@@ -231,10 +231,12 @@ export function RunwayStage({
     };
   }, [autoplay, isSuspended, isDragging, reducedMotion, stepBySlots]);
 
-  // 12-slot ring (desktop) or diagonal receding lineup (mobile)
+  // 12-slot projected ring (desktop) or diagonal receding lineup (mobile), normalized to shared subject height
   const slots = useMemo(() => {
     const W = stageSize.w;
     const H = stageSize.h;
+    if (looks.length === 0) return [];
+
     const items: Array<{
       slotIdx: number;
       lookIdx: number;
@@ -243,69 +245,92 @@ export function RunwayStage({
       x: number;
       floorY: number;
       scale: number;
+      subjectH: number;
       figW: number;
       figH: number;
       blurPx: number;
       opacity: number;
       zIndex: number;
       isFront: boolean;
+      topRatio: number;
       bottomRatio: number;
       footCenterRatio: number;
+      isOpaqueBg: boolean;
     }> = [];
 
-    const activeSlotMod12 = mod(Math.round(renderPos), TOTAL_SLOTS);
+    const fitMetricsToSubject = (subjectH: number, metrics: CutoutMetrics) => {
+      const rawFigH = subjectH / metrics.subjectHeightRatio;
+      const rawFigW = rawFigH * metrics.aspectRatio;
+      const maxFigW = subjectH * 1.15;
+      const clampScale = rawFigW > maxFigW ? maxFigW / rawFigW : 1;
+      return {
+        figW: rawFigW * clampScale,
+        figH: rawFigH * clampScale,
+      };
+    };
+
+    const centerSlot = Math.round(renderPos);
 
     if (isMobile) {
       // Mobile: front figure around 30% of stage width, receding diagonally right, scaling by 0.76 per step
       const frontX = W * 0.3;
       const baseFloor = H - 22;
       const baseFigH = Math.min(H * 0.78, Math.max(180, (baseFloor - 16) / 0.95));
+      const baseSubjectH = baseFigH * REFERENCE_SUBJECT_RATIO;
       const stepDx = Math.max(72, W * 0.27);
+      const visibleCount = Math.min(looks.length, 6);
 
-      for (let step = 0; step < looks.length; step++) {
+      for (let step = 0; step < visibleCount; step++) {
         // Compute continuous fractional offset for smooth swipe on mobile
-        const frac = renderPos - Math.round(renderPos);
+        const frac = renderPos - centerSlot;
         const effStep = step - frac;
-        const lookIdx = mod(Math.round(renderPos) + step, looks.length);
+        const lookIdx = mod(centerSlot + step, looks.length);
         const look = looks[lookIdx];
         const src = withBasePath(look.figure);
         const metrics = metricsBySrc[src] ?? getCachedCutoutMetrics(src);
 
         const scale = Math.pow(0.76, Math.max(0, effStep));
-        const figH = baseFigH * scale;
-        const figW = figH * (9 / 16);
+        const subjectH = baseSubjectH * scale;
+        const { figW, figH } = fitMetricsToSubject(subjectH, metrics);
         const x = frontX + effStep * stepDx;
         const floorY = baseFloor - effStep * (H * 0.068);
         const blurPx = effStep <= 0.15 ? 0 : Math.min(6.5, effStep * 1.8);
         const opacity = effStep < -0.5 ? 0 : Math.max(0, Math.min(1, 1 - effStep * 0.18));
 
         items.push({
-          slotIdx: step,
+          slotIdx: centerSlot + step,
           lookIdx,
           look,
           src,
           x,
           floorY,
           scale,
+          subjectH,
           figW,
           figH,
           blurPx,
           opacity,
           zIndex: Math.round(1000 - effStep * 100),
           isFront: step === 0,
+          topRatio: metrics.topRatio,
           bottomRatio: metrics.bottomRatio,
           footCenterRatio: metrics.footCenterRatio,
+          isOpaqueBg: metrics.isOpaqueBg,
         });
       }
       return items;
     }
 
-    // Desktop / Tablet 12-slot projected ring
+    // Desktop / Tablet: virtual 12-slot ring (30° spacing) centered on active slot so ANY look count keeps Image 2 balance
     const floorBase = H - 34;
     const horizon = 0.36 * H;
     const baseHeight = Math.min(H * 0.74, Math.max(220, floorBase / (0.95 * 1.08)));
+    const baseSubjectH = baseHeight * REFERENCE_SUBJECT_RATIO;
+    const startOffset = looks.length === 1 ? 0 : -6;
+    const endOffset = looks.length === 1 ? 0 : 5;
 
-    for (let slotIdx = 0; slotIdx < TOTAL_SLOTS; slotIdx++) {
+    for (let offset = startOffset; offset <= endOffset; offset++) {
+      const slotIdx = centerSlot + offset;
       const rawAngle = (slotIdx - renderPos) * ANGLE_STEP;
       const a = mod(rawAngle + Math.PI, 2 * Math.PI) - Math.PI;
       const absA = Math.abs(a);
@@ -316,8 +341,7 @@ export function RunwayStage({
       const depthT = Math.max(0, Math.min(1, (p - P_MIN) / (1 - P_MIN)));
       const floorY = horizon + (floorBase - horizon) * depthT;
       const scale = 1.08 * Math.pow(p, 1.55);
-      const figH = baseHeight * scale;
-      const figW = figH * (9 / 16);
+      const subjectH = baseSubjectH * scale;
 
       let blurPx = 0;
       if (absA > 0.03) {
@@ -334,6 +358,7 @@ export function RunwayStage({
       const look = looks[lookIdx];
       const src = withBasePath(look.figure);
       const metrics = metricsBySrc[src] ?? getCachedCutoutMetrics(src);
+      const { figW, figH } = fitMetricsToSubject(subjectH, metrics);
 
       items.push({
         slotIdx,
@@ -343,14 +368,17 @@ export function RunwayStage({
         x,
         floorY,
         scale,
+        subjectH,
         figW,
         figH,
         blurPx,
         opacity,
         zIndex: Math.round(p * 1000),
-        isFront: slotIdx === activeSlotMod12,
+        isFront: slotIdx === centerSlot,
+        topRatio: metrics.topRatio,
         bottomRatio: metrics.bottomRatio,
         footCenterRatio: metrics.footCenterRatio,
+        isOpaqueBg: metrics.isOpaqueBg,
       });
     }
 
@@ -366,9 +394,9 @@ export function RunwayStage({
       const rect = box.getBoundingClientRect();
       const lx = clientX - rect.left;
       const ly = clientY - rect.top;
-      const top = frontSlot.floorY - frontSlot.figH * frontSlot.bottomRatio;
-      const bottom = frontSlot.floorY + frontSlot.figH * (1 - frontSlot.bottomRatio);
-      const halfW = frontSlot.figW * 0.44;
+      const top = frontSlot.floorY - frontSlot.subjectH;
+      const bottom = frontSlot.floorY + 6;
+      const halfW = Math.max(frontSlot.figW * 0.46, frontSlot.subjectH * 0.18);
       return (
         lx >= frontSlot.x - halfW &&
         lx <= frontSlot.x + halfW &&
@@ -462,6 +490,11 @@ export function RunwayStage({
     }
   };
 
+  // Guard against empty lookbooks
+  if (looks.length === 0) {
+    return <div className="relative flex-1 flex flex-col min-h-0 bg-white" />;
+  }
+
   const activeLook = looks[activeLookIndex] ?? looks[0];
 
   return (
@@ -476,7 +509,7 @@ export function RunwayStage({
           Try the Look.
         </h1>
         <p className="mt-2 min-[750px]:mt-3 text-[12px] leading-[1.4] text-[#66625C] max-w-[260px]">
-          Six looks, styled head to toe. Tap a pin to see the piece.
+          {looks.length} {looks.length === 1 ? "look" : "looks"}, styled head to toe. Tap a pin to see the piece.
         </p>
       </div>
 
@@ -516,7 +549,7 @@ export function RunwayStage({
           const imgTop = slot.floorY - slot.figH * slot.bottomRatio;
           const imgLeft = slot.x - slot.figW / 2;
           const shadowCenterOffset = (slot.footCenterRatio - 0.5) * slot.figW;
-          const shadowW = Math.max(40, slot.figW * 0.42);
+          const shadowW = Math.max(40, slot.subjectH * 0.25);
           const shadowH = Math.max(8, shadowW * 0.14);
 
           return (
@@ -526,17 +559,17 @@ export function RunwayStage({
               className="absolute top-0 left-0 will-change-transform pointer-events-none"
               style={{
                 zIndex: slot.zIndex,
-                opacity: slot.opacity,
+                opacity: Number(slot.opacity.toFixed(3)),
               }}
             >
               {/* Subtle elliptical floor shadow under shoes */}
               <div
                 style={{
                   position: "absolute",
-                  left: slot.x + shadowCenterOffset - shadowW / 2,
-                  top: slot.floorY - shadowH * 0.42,
-                  width: shadowW,
-                  height: shadowH,
+                  left: `${(slot.x + shadowCenterOffset - shadowW / 2).toFixed(2)}px`,
+                  top: `${(slot.floorY - shadowH * 0.42).toFixed(2)}px`,
+                  width: `${shadowW.toFixed(2)}px`,
+                  height: `${shadowH.toFixed(2)}px`,
                   borderRadius: "50%",
                   background:
                     "radial-gradient(ellipse at center, rgba(21,20,19,0.22) 0%, rgba(21,20,19,0.09) 48%, rgba(21,20,19,0) 76%)",
@@ -544,13 +577,11 @@ export function RunwayStage({
                 }}
               />
 
-              {/* Freestanding cutout model */}
+              {/* Freestanding cutout model (preserves natural aspect ratio and shared subject height) */}
               <img
                 ref={slot.isFront ? frontImgRef : undefined}
                 src={slot.src}
                 alt={slot.isFront ? `Look ${slot.look.stop}: ${slot.look.label}` : ""}
-                width={864}
-                height={1536}
                 draggable={false}
                 onLoad={(e) => {
                   const img = e.currentTarget;
@@ -560,11 +591,13 @@ export function RunwayStage({
                 }}
                 style={{
                   position: "absolute",
-                  left: imgLeft,
-                  top: imgTop,
-                  width: slot.figW,
-                  height: slot.figH,
+                  left: `${imgLeft.toFixed(2)}px`,
+                  top: `${imgTop.toFixed(2)}px`,
+                  width: `${slot.figW.toFixed(2)}px`,
+                  height: `${slot.figH.toFixed(2)}px`,
                   maxWidth: "none",
+                  objectFit: "contain",
+                  mixBlendMode: slot.isOpaqueBg ? "multiply" : undefined,
                   filter: slot.blurPx > 0.05 ? `blur(${slot.blurPx.toFixed(2)}px)` : undefined,
                 }}
               />
@@ -626,7 +659,11 @@ export function RunwayStage({
               </button>
             </div>
 
-            <div className="flex items-center gap-2" role="tablist" aria-label="Look stops">
+            <div
+              className="flex items-center gap-2 overflow-x-auto max-w-full min-w-0 mx-3 panel-scroll"
+              role="tablist"
+              aria-label="Look stops"
+            >
               {looks.map((look, idx) => {
                 const isActive = idx === activeLookIndex;
                 return (
@@ -683,7 +720,7 @@ export function RunwayStage({
               aria-valuemin={1}
               aria-valuemax={looks.length}
               aria-valuenow={activeLookIndex + 1}
-              aria-label={`Look ${activeLook.stop} of 0${looks.length}`}
+              aria-label={`Look ${activeLook.stop} of ${String(looks.length).padStart(2, "0")}`}
             >
               <div
                 className="absolute top-0 bottom-0 bg-[#151413] transition-all duration-300"
